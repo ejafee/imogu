@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="imogu: a private, on-device check for lips that look closed, slightly open, or open.">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; media-src 'self' blob:; img-src 'self' data:; worker-src 'self' blob:; style-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="theme-color" content="#11130f">
+<title>imogu · Lip opening detector</title>
+<link rel="icon" href="./assets/imogu.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./style.css">
+<script type="module" src="./src/app.js"></script>
+</head>
+<body>
+<a class="skip" href="#detector">Skip to the detector</a>
+<div class="shell">
+  <header class="bar">
+    <a href="./" class="brand" aria-label="imogu home"><span class="mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M6 16c4-2 6-6 10-3 4-3 6 1 10 3-4 4-7 5-10 5s-6-1-10-5zm0 0h20"/></svg></span><span>imogu</span></a>
+    <span class="privacy"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="6" y="10" width="12" height="10" rx="2"/><path d="M9 10V7a3 3 0 1 1 6 0v3"/></svg> ON-DEVICE</span>
+  </header>
+
+  <main id="detector">
+    <div class="hero">
+      <p class="eyebrow"><span aria-hidden="true"></span> A LIVE CAMERA CHECK</p>
+      <h1>imogu<span>.</span></h1>
+      <p class="lede">See when your lips look closed, slightly open, or open. Breathe normally. The camera can’t tell how you’re breathing.</p>
+    </div>
+
+    <div id="dashboard" class="dashboard" data-state="idle">
+      <section class="camera panel" aria-labelledby="camera-title">
+        <div class="panel-top"><h2 id="camera-title">Camera view</h2><span id="camera-state" class="camera-state">Off</span></div>
+        <div class="monitor">
+          <video id="video" muted autoplay playsinline disablepictureinpicture disableremoteplayback aria-label="Local camera preview" hidden></video>
+          <div class="scene" id="placeholder">
+            <div class="face-guide" aria-hidden="true">
+              <svg viewBox="0 0 200 162">
+                <path class="corner" d="M59 14H38v21m103-21h21v21M38 127v21h21m103-21v21h-21"/>
+                <path class="face-line" d="M100 30c27 0 43 19 43 45 0 35-21 54-43 54S57 110 57 75c0-26 16-45 43-45Z"/>
+                <path class="detail" d="M74 72h11m30 0h11m-26 6-4 14h8"/>
+                <path class="mouth" d="M86 105q14 6 28 0"/>
+              </svg>
+            </div>
+            <p>Camera is off</p>
+            <small>Only starts when you tap Start camera.</small>
+          </div>
+          <div id="live-frame" class="live-frame" aria-hidden="true" hidden><i></i><i></i><i></i><i></i></div>
+        </div>
+        <p class="camera-footer"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 11v5m0-8h.01"/></svg> One face, good light, camera at eye level.</p>
+      </section>
+
+      <section class="reading panel" aria-labelledby="reading-title">
+        <div class="panel-top"><h2 id="reading-title">Live lip check</h2><span id="badge" class="badge"><span class="lamp" aria-hidden="true"></span><span id="badge-text">Ready</span></span></div>
+        <div class="state-art" aria-hidden="true"><svg viewBox="0 0 168 102">
+          <path class="art-orbit" d="M22 17h-9v9m133-9h9v9M13 76v9h9m133-9v9h-9"/>
+          <path class="art-guide" d="M29 51h110M84 28v46"/>
+          <path class="art-mouth" id="state-mouth" d="M44 51q19-10 40-6 21-4 40 6-21 8-40 8t-40-8"/>
+          <path class="art-lips" d="M44 51h80"/>
+        </svg></div>
+        <p id="reading-text" class="reading-text">Ready<span>.</span></p>
+        <p id="tip" class="tip" role="status" aria-live="polite">Start your camera to check your lips.</p>
+
+        <div class="controls">
+          <button class="button primary" id="start" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 5-3v10l-5-3"/></svg> Start camera</button>
+          <button class="button primary" id="stop" type="button" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg> Stop camera</button>
+          <button type="button" class="button secondary sound-toggle" id="sound-toggle" role="switch" aria-checked="false" aria-label="Gentle sound reminder"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10v4h3l5 4V6l-5 4H4zm12-1a4 4 0 0 1 0 6m2-9a7 7 0 0 1 0 12"/></svg><span id="sound-label">Sound off</span></button>
+        </div>
+        <p id="sound-note" class="sound-note" aria-live="polite">Optional soft beep when lips stay open. Visual reminders are always on.</p>
+      </section>
+    </div>
+
+    <aside class="privacy-panel" aria-label="Camera and privacy limits">
+      <div class="info-icon" aria-hidden="true">i</div>
+      <div><h2>A visual check, not a breath test.</h2><p>imogu can’t measure airflow or tell whether you’re breathing through your nose or mouth. Breathe normally, never hold your breath, and stop whenever you like.</p></div>
+      <div class="storage-note">One face at a time. No recording, microphone, or history. Camera frames stay on this device.</div>
+    </aside>
+  </main>
+
+  <footer><span>imogu</span><span>Live lip detection · camera-only prototype</span></footer>
+</div>
+<noscript><p class="noscript">Enable JavaScript to use this on-device camera check.</p></noscript>
+</body>
+</html>

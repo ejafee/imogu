@@ -1,0 +1,25 @@
+{
+  "assets": {
+    "LICENSE": "8707eef0533987efc5b155d64761eeb6e20793f50b9bd1a68dad1cf4719d0ed8",
+    "NOTICE": "cf26ceb88981e82bc120ab362d25dffae7b68662b506ca8629c4635c607bade3",
+    "README.md": "8326ed0beb1983b69cccb190937c2e368388969cb3ade06010fe51e0d5339308",
+    "face_landmarker.task": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+    "vision_bundle.mjs": "17897aaa970254b67480e15e574a07eefff881b837e64e686e0b09ccd1db80e6",
+    "wasm/vision_wasm_internal.js": "6923fb81cd329cc178bf6431810b075a5318ed82d4727ed0c14b99b4657159bb",
+    "wasm/vision_wasm_internal.wasm": "f576c8eb51efd419e700b13c5802cfb9df1d150e1ada442a73eb1194bb2683e3",
+    "wasm/vision_wasm_module_internal.js": "046d9379701c7dfe637daa64abfa9a7202b5600ce1ea59a8fed86a57bb7a35e7",
+    "wasm/vision_wasm_module_internal.wasm": "14066d89e6339d0a5957754adb33f95e2e8b68a1276183d77dc7125e360cf48f"
+  },
+  "model": {
+    "sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+    "source": "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+    "storageMd5": "sOcnSQehZEQE/vZrKN1thQ=="
+  },
+  "runtime": {
+    "license": "Apache-2.0",
+    "name": "@mediapipe/tasks-vision",
+    "registryIntegrity": "sha512-XWynWyK9Zv9b7EjFt9gIRLe9GYUubpi0r7y8Tsr/4uoharaPxG1SpntU8l0XT47QenylzuvXnjQBzgnuAamc/g==",
+    "source": "https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-1.4.0.tgz",
+    "version": "1.4.0"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "imogu",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "assets": "node scripts/fetch-assets.mjs",
+    "test": "node --test test/open-alert.test.mjs test/geometry.test.mjs test/mvp-lifecycle.test.mjs test/model-integrity.test.mjs",
+    "build": "node scripts/stage.mjs",
+    "start": "node scripts/serve.mjs"
+  }
+}
