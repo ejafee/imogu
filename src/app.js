@@ -1,5 +1,5 @@
 import {createOpenAlertState, updateOpenAlert, interruptOpenAlert} from './open-alert.js';
-import {createLandmarker, readLandmarks, createCalibration, calibrate, classifyAperture} from './face.js';
+import {createLandmarker, readLandmarks, createCalibration, calibrate, classifyAperture, CALIBRATION_MIN_SAMPLES, CALIBRATION_TIMEOUT_MS} from './face.js';
 import {createCue} from './sound.js';
 
 const id = name => document.getElementById(name);
@@ -15,6 +15,10 @@ const FRAME_MS = 82;
 const MAX_GAP_MS = 320;
 const OPEN_CONFIRM_MS = 420;
 const CLOSED_REARM_MS = 340;
+const MAX_CAL_RESULT_MS = 2300;
+const MAX_VISUAL_RESULT_MS = 1100;
+const CAL_FRAME_QUIET_MS = 1300;
+const LIVE_FRAME_QUIET_MS = 900;
 
 let session = null;
 let wantsSound = false, soundReady = false, soundGeneration = 0;
@@ -25,6 +29,8 @@ const visual = {
   requesting:['Waiting for camera','Allow the camera in your browser, or tap Stop camera to cancel.'],
   loading:['Loading tracker','The first camera start loads the local tracking model. Nothing is recorded.'],
   calibrating:['Calibrating','Face the camera and let your lips rest together if comfortable. Breathe normally.'],
+  calibration_failed:['Try again','Calibration did not finish. The camera is off.'],
+  ready:['Ready','Calibrated. Breathe normally while the next frame is checked.'],
   closed:['Closed','Lips look closed. Breathe normally.'],
   slightly_open:['Slightly open','Lips look slightly open. Breathe normally; use your nose if comfortable.'],
   open:['Open','Mouth looks open. Breathe normally; use your nose if comfortable.'],
@@ -87,6 +93,7 @@ function halt(kind = 'stopped', message) {
     s.stopped = true;
     s.events.abort();
     cancelAnimationFrame(s.raf);
+    if (s.videoCallback!==null) video.cancelVideoFrameCallback?.(s.videoCallback);
     clearInterval(s.watchdog);
     closeTracks(s.stream);
     try { s.detector?.close(); } catch {}
@@ -129,8 +136,9 @@ async function startCamera() {
     return;
   }
   const s = {
-    stream:null, detector:null, stopped:false, events:new AbortController(), raf:0, watchdog:0,
-    lastFrame:0, lastVideo:-1, previous:'uncertain', calibration:createCalibration(), alert:newAlert(),
+    stream:null, detector:null, stopped:false, events:new AbortController(), raf:0, videoCallback:null, watchdog:0,
+    lastFrame:0, lastVideo:-1, lastCaptureAt:null, calibrationDeadline:null,
+    previous:'uncertain', calibration:createCalibration(), alert:newAlert(),
   };
   session=s;
   render('requesting');
@@ -160,59 +168,122 @@ async function startCamera() {
     if (!current(s)) { detector.close(); return; }
     s.detector=detector;
     s.lastFrame=performance.now();
-    s.raf=requestAnimationFrame(now => frame(s,now));
+    s.calibrationDeadline=s.lastFrame+CALIBRATION_TIMEOUT_MS;
+    scheduleFrame(s);
     s.watchdog=setInterval(() => handleStall(s,performance.now()),125);
     render('calibrating');
   } catch (error) {
     if (session===s) halt('error',cameraError(error,stage));
   }
 }
+const calibrationTip = {
+  waiting:'Face the camera and let your lips rest together if comfortable. Breathe normally.',
+  missing:'Move closer and center your face in the camera.',
+  multiple:'Keep one person in view. No calibration samples count while other faces are visible.',
+  uncertain:'Face the camera at eye level and move into better light.',
+  lips_open:'Let your lips rest together if comfortable. Keep breathing normally.',
+  unstable:'The lip position is unclear. Face the camera in good light and breathe normally.',
+};
+function showCalibration(state) {
+  if (state.status==='collecting' && state.count>0) {
+    const views = Math.min(state.count,CALIBRATION_MIN_SAMPLES);
+    const detail = state.count>=CALIBRATION_MIN_SAMPLES
+      ? 'Good view. Keep your lips relaxed until the next check.'
+      : 'Got '+views+' of '+CALIBRATION_MIN_SAMPLES+' clear closed-lip views. Keep breathing normally.';
+    render('calibrating',detail);
+  } else {
+    render('calibrating',calibrationTip[state.status] ?? calibrationTip.waiting);
+  }
+}
+function calibrationExpired(s,now) {
+  if (s.calibration.thresholds || now<s.calibrationDeadline) return false;
+  const tip = s.calibration.status==='lips_open'
+    ? 'Let your lips rest together if comfortable, then start again.'
+    : s.calibration.status==='multiple'
+      ? 'Keep just one face in the frame, then start again.'
+      : 'Face the camera in good light and select Start camera to retry.';
+  halt('calibration_failed','Calibration couldn’t get enough reliable closed-lip frames. Camera stopped. '+tip);
+  return true;
+}
+function scheduleFrame(s) {
+  // Use decoded-frame callbacks if available; rAF timestamps are not the
+  // start time of inference, particularly when a main-thread callback ran late.
+  if (typeof video.requestVideoFrameCallback==='function' && typeof video.cancelVideoFrameCallback==='function') {
+    s.videoCallback=video.requestVideoFrameCallback((_,data)=>{
+      s.videoCallback=null;
+      frame(s,data?.presentedFrames ?? data?.mediaTime ?? video.currentTime);
+    });
+  } else {
+    s.raf=requestAnimationFrame(()=>frame(s,video.currentTime));
+  }
+}
 function handleStall(s,now) {
-  if (!current(s) || now-s.lastFrame <= MAX_GAP_MS) return;
+  if (!current(s) || calibrationExpired(s,now)) return;
+  const gap=now-s.lastFrame;
+  if (!s.calibration.thresholds) {
+    // Keep the bounded calibration window intact when the next valid frame is
+    // late. Only the true deadline, an unsafe view or the rolling window prune it.
+    if (gap>CAL_FRAME_QUIET_MS) render('calibrating','Waiting for a fresh camera frame. Keep your face in view.');
+    return;
+  }
+  if (gap<=MAX_GAP_MS) return;
   s.previous='uncertain';
-  if (!s.calibration.thresholds) s.calibration=createCalibration();
   s.alert=interruptOpenAlert(s.alert,{timestampMs:now,reason:'camera_stall'});
   cue.quiet();
-  render('missing','Camera frames paused. No alerts while tracking is unavailable.');
+  if (gap>LIVE_FRAME_QUIET_MS) render('missing','Camera frames paused. No alerts while tracking is unavailable.');
 }
-function accept(s,now,visualKind,alertable) {
-  const reading=visualKind === 'multiple' ? 'uncertain' : visualKind;
-  s.alert=updateOpenAlert(s.alert,{timestampMs:now,reading,alertable});
-  if (!alertable || reading === 'uncertain' || reading === 'missing') cue.quiet();
+function accept(s,at,visualKind,alertable,slow) {
+  const reading=visualKind==='multiple'?'uncertain':visualKind;
+  s.alert=updateOpenAlert(s.alert,{timestampMs:at,reading,alertable});
+  if (!alertable || reading==='uncertain' || reading==='missing') cue.quiet();
   if (s.alert.openAlert && wantsSound && soundReady && current(s)) cue.play();
-  render(visualKind);
+  const definite=visualKind==='closed'||visualKind==='slightly_open'||visualKind==='open';
+  const hint=slow && definite ? visual[visualKind][1]+' Frames are slow, so sound reminders are paused.' : undefined;
+  render(visualKind,hint);
 }
-function frame(s,now) {
+function frame(s, frameId) {
   if (!current(s)) return;
-  s.raf=requestAnimationFrame(next => frame(s,next));
-  if (now-s.lastFrame < FRAME_MS || video.readyState<2 || video.currentTime===s.lastVideo) return;
-  s.lastVideo=video.currentTime;
+  const now=performance.now();
+  if (calibrationExpired(s,now)) return;
+  scheduleFrame(s);
+  if (now-s.lastFrame<FRAME_MS || video.readyState<2 || frameId===s.lastVideo) return;
+  s.lastVideo=frameId;
   try {
-    const result=s.detector.detectForVideo(video,now);
+    const start=performance.now();
+    const previousStart=s.lastCaptureAt;
+    s.lastCaptureAt=start;
+    const result=s.detector.detectForVideo(video,start);
     if (!current(s)) return;
     const done=performance.now();
     s.lastFrame=done;
-    const measurement=done-now>MAX_GAP_MS
-      ? {kind:'uncertain'} : readLandmarks(result,video.videoWidth,video.videoHeight);
-    if (!s.calibration.thresholds) {
-      s.calibration=calibrate(s.calibration,measurement,done);
+    if (calibrationExpired(s,done)) return;
+
+    const elapsed=done-start;
+    const calibrating=!s.calibration.thresholds;
+    const available=elapsed<=(calibrating?MAX_CAL_RESULT_MS:MAX_VISUAL_RESULT_MS);
+    const observation=available
+      ? readLandmarks(result,video.videoWidth,video.videoHeight)
+      : {kind:'uncertain'};
+    if (calibrating) {
+      s.calibration=calibrate(s.calibration,observation,start);
       if (s.calibration.thresholds) {
         s.previous='uncertain';
         s.alert=newAlert();
-        render('calibrating','Calibrated. Keep breathing normally while the next frame is checked.');
+        render('ready');
       } else {
-        const why=measurement.kind;
-        render('calibrating',why === 'multiple' ? 'One person only. Move other faces out of view to calibrate.' :
-          why === 'missing' ? 'Move your face into view to calibrate.' :
-          why === 'uncertain' ? 'Face the camera in good light to calibrate.' : undefined);
+        showCalibration(s.calibration);
       }
       return;
     }
-    const sample=measurement.kind==='ready'
-      ? classifyAperture(measurement.aperture,s.calibration.thresholds,s.previous)
-      : {reading:measurement.kind,alertable:false};
-    s.previous=sample.reading;
-    accept(s,done,sample.reading,sample.alertable);
+
+    // A slow calculation can still offer a recent visual cue, but never
+    // provides continuous evidence for sound. Gate both opening and reclosure.
+    const slow=elapsed>MAX_GAP_MS || (previousStart!==null && start-previousStart>MAX_GAP_MS);
+    const sample=observation.kind==='ready'
+      ? classifyAperture(observation.aperture,s.calibration.thresholds,s.previous)
+      : {reading:observation.kind,alertable:false};
+    s.previous=slow?'uncertain':sample.reading;
+    accept(s,start,sample.reading,sample.alertable&&!slow,slow);
   } catch (error) {
     const graphics=/WebGL|activeTexture|GL context/i.test(error?.message ?? '');
     halt('error',graphics ? cameraError(error,'inference') : 'On-device tracking stopped. Start the camera to retry.');

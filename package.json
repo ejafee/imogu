@@ -1,6 +1,6 @@
 {
   "name": "imogu",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "engines": {
@@ -8,7 +8,7 @@
   },
   "scripts": {
     "assets": "node scripts/fetch-assets.mjs",
-    "test": "node --test test/open-alert.test.mjs test/geometry.test.mjs test/mvp-lifecycle.test.mjs test/model-integrity.test.mjs",
+    "test": "node --test test/open-alert.test.mjs test/geometry.test.mjs test/mvp-lifecycle.test.mjs test/model-integrity.test.mjs test/calibration-recovery.test.mjs",
     "build": "node scripts/stage.mjs",
     "start": "node scripts/serve.mjs"
   }

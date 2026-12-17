@@ -68,10 +68,29 @@ function harness(options={}){
   document.body=new Element();
   document.visibilityState='visible';
   window.isSecureContext=options.secure??true;
-  let clock=0, currentReading='closed', seq=0;
+  let clock=0, currentReading='closed', inferenceDelay=0, seq=0;
+  const tasks=new Map();
   const callbacks=new Map();
   const enqueue=(cb)=>{callbacks.set(++seq,cb);return seq;};
   const cancel=id=>callbacks.delete(id);
+  const schedule=(fn,ms,repeat=false)=>{
+    const id=++seq;
+    tasks.set(id,{fn,at:clock+ms,ms,repeat});
+    return id;
+  };
+  const clear=id=>tasks.delete(id);
+  const advance=(time)=>{
+    assert(time>=clock, 'fake browser clock must not run backward');
+    clock=time;
+    // Browser throttling can coalesce old intervals; callbacks still observe
+    // their current wall-clock time. A stopped session removes later callbacks.
+    for(const [id,entry] of [...tasks].sort((a,b)=>a[1].at-b[1].at)){
+      if(!tasks.has(id)||entry.at>clock) continue;
+      if(entry.repeat) entry.at=clock+entry.ms;
+      else tasks.delete(id);
+      entry.fn();
+    }
+  };
   video.requestVideoFrameCallback=enqueue;
   video.cancelVideoFrameCallback=cancel;
   const track=new Element();
@@ -82,7 +101,7 @@ function harness(options={}){
   const stream={getTracks:()=>[track],getVideoTracks:()=>[track]};
   const detector={
     detectForVideo(){
-      if(options.syntheticReadings) return currentReading;
+      if(options.syntheticReadings) {clock+=inferenceDelay;return currentReading;}
       throw new Error('No camera frames should be fabricated by these lifecycle tests.');
     },
     close(){log.modelStopped+=1;}
@@ -96,17 +115,22 @@ function harness(options={}){
     }
   };
   const face={
+    ...realFace,
     async createLandmarker(){
       log.modelStarted+=1;
       return options.model?options.model(detector):detector;
     },
-    createCalibration:()=>({values:[],thresholds:options.syntheticReadings
+    createCalibration:()=>options.realCalibration?realFace.createCalibration():({values:[],thresholds:options.syntheticReadings
       ?{close:.022,slight:.032,open:.075}:null,since:null,last:null,progress:0}),
     readLandmarks(reading){
+      if(typeof reading==='number') return {kind:'ready',aperture:reading};
       const aperture={closed:.016,slightly_open:.044,open:.11,borderline:.027}[reading];
       return aperture===undefined?{kind:reading}:{kind:'ready',aperture};
     },
-    calibrate(){throw new Error('Calibration is tested with real module geometry fixtures.');},
+    calibrate(...args){
+      if(options.realCalibration) return realFace.calibrate(...args);
+      throw new Error('This lifecycle test does not initialize calibration.');
+    },
     classifyAperture:realFace.classifyAperture
   };
   const sound={createCue:()=>({unlock:async()=>true,play:()=>{log.beeps+=1;return true;},quiet:()=>{log.quiet+=1;},close(){}})};
@@ -114,24 +138,26 @@ function harness(options={}){
   const scope={
     __modules,document,navigator,window,console,
     AbortController,DOMException,performance:{now:()=>clock},
-    requestAnimationFrame:enqueue,cancelAnimationFrame:cancel,setTimeout:()=>1,
-    clearTimeout(){},setInterval:()=>1,clearInterval(){},
+    requestAnimationFrame:enqueue,cancelAnimationFrame:cancel,setTimeout:(fn,ms)=>schedule(fn,ms),
+    clearTimeout:clear,setInterval:(fn,ms)=>schedule(fn,ms,true),clearInterval:clear,
     isSecureContext:window.isSecureContext
   };
   const script=app.replace(/^\s*import\s+\{([^}]+)\}\s+from\s+['"]([^'"]+)['"]\s*;?/gm,
     (_,imports,source)=>'const {'+imports+'}=__modules['+JSON.stringify(source)+'];');
   vm.runInNewContext(script,scope,{filename:'dist/src/app.js'});
-  const nextFrame=(time,reading)=>{
+  const nextFrame=(time,reading,delay=0)=>{
+    advance(time);
     const next=callbacks.entries().next().value;
     assert(next,'expected an active frame loop');
     const [id,cb]=next;
     callbacks.delete(id);
-    clock=time;
     currentReading=reading;
+    inferenceDelay=delay;
     video.currentTime=time/1000;
-    cb(time,{mediaTime:time/1000,presentedFrames:Math.floor(time/16)});
+    cb(time,{mediaTime:time/1000,presentedFrames:Math.floor(time/16),expectedDisplayTime:time});
+    advance(clock);
   };
-  return {nodes,document,window,track,stream,detector,log,nextFrame,callbacks};
+  return {nodes,document,window,track,stream,detector,log,nextFrame,callbacks,advance};
 }
 
 const cameraStart=m=>m.nodes.get('start').fire('click');
@@ -274,3 +300,59 @@ test('packaged app does not cue during multiple faces, uncertain border or disab
   assert.equal(m.log.tracksStopped,1);
   assert.equal(preview(m).srcObject,null);
 });
+
+test('slow distinct frames calibrate despite inference slower than live cue cutoff',async()=>{
+  const m=harness({syntheticReadings:true,realCalibration:true});
+  await m.nodes.get('sound-toggle').fire('click');
+  await cameraStart(m);
+  for(const t of [120,675,1230,1785,2340,2895,3450,4005]) m.nextFrame(t,.016,365);
+  assert.equal(m.nodes.get('dashboard').dataset.state,'closed');
+  assert.equal(m.log.beeps,0);
+  assert.strictEqual(preview(m).srcObject,m.stream);
+  for(const t of [4560,5115,5670,6225]) m.nextFrame(t,.11,365);
+  assert.equal(m.log.beeps,0,'slow observations can display but must not fabricate a continuous alert');
+  await stop(m);
+  assert.equal(m.log.tracksStopped,1);
+});
+
+test('intermittent lost/uncertain frames still allow trustworthy calibration, never an opening cue',async()=>{
+  const m=harness({syntheticReadings:true,realCalibration:true});
+  await m.nodes.get('sound-toggle').fire('click');
+  await cameraStart(m);
+  for(const [t,reading] of [[100,.016],[290,.017],[450,'missing'],[650,.015],[820,'uncertain'],
+    [1040,.016],[1250,.20],[1490,.015],[1680,'uncertain'],[1910,.015],[2200,.016],[2500,.015]]) {
+    m.nextFrame(t,reading);
+  }
+  assert.equal(m.nodes.get('dashboard').dataset.state,'closed');
+  assert.equal(m.log.beeps,0);
+  await stop(m);
+});
+
+for(const mode of ['stalled','unreliable and open']){
+  test('calibration times out with a reason, no sound and camera stopped: '+mode,async()=>{
+    const m=harness({syntheticReadings:true,realCalibration:true});
+    await m.nodes.get('sound-toggle').fire('click');
+    await cameraStart(m);
+    const late=[...m.callbacks.values()][0];
+    if(mode!=='stalled'){
+      for(let t=120,i=0;t<11900;t+=240,i++){
+        m.nextFrame(t,[.22,'missing','uncertain'][i%3]);
+      }
+    }
+    m.advance(11950);
+    assert.strictEqual(preview(m).srcObject,m.stream);
+    m.advance(15100);
+    assert.equal(m.nodes.get('dashboard').dataset.state,'calibration_failed');
+    assert.match(m.nodes.get('tip').textContent,/calibration couldn.t get enough reliable closed-lip frames/i);
+    assert.match(m.nodes.get('tip').textContent,/camera stopped/i);
+    assert.equal(m.nodes.get('start').hidden,false);
+    assert.equal(m.log.beeps,0);
+    assert.equal(m.log.tracksStopped,1);
+    assert.equal(m.log.modelStopped,1);
+    assert.equal(preview(m).srcObject,null);
+    assert.equal(m.callbacks.size,0);
+    late(15200,{mediaTime:15.2,presentedFrames:433});
+    assert.equal(m.log.constraints.length,1,'stale callback must not reopen the camera');
+    assert.equal(m.log.beeps,0);
+  });
+}

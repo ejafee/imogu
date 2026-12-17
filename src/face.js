@@ -74,34 +74,61 @@ export function readLandmarks(result, width, height) {
   return Number.isFinite(aperture) && aperture < 1.4 ? {kind: 'ready', aperture} : {kind: 'uncertain'};
 }
 
-export const CALIBRATION_MS = 1400;
+export const CALIBRATION_MS = 1200;
+export const CALIBRATION_TIMEOUT_MS = 14000;
+export const CALIBRATION_WINDOW_MS = 6500;
+export const CALIBRATION_MIN_SAMPLES = 5;
+const CLOSED_SAMPLE_MAX = .085;
+const MAX_BASELINE = .075;
+const MAX_CLUSTER_DISTANCE = .016;
+
 const MEDIAN = array => {
   const s = [...array].sort((a,b) => a - b);
   const i = s.length >> 1;
   return s.length % 2 ? s[i] : (s[i - 1] + s[i]) / 2;
 };
-export const createCalibration = () => ({values: [], since: null, last: null, progress: 0, thresholds: null});
+export const createCalibration = () => ({
+  samples:[], last:null, count:0, status:'waiting', progress:0, thresholds:null,
+});
+
+function closedCluster(samples) {
+  if (!samples.length) return [];
+  const center = MEDIAN(samples.map(sample => sample.aperture));
+  return samples.filter(sample => Math.abs(sample.aperture-center)<=MAX_CLUSTER_DISTANCE);
+}
 
 export function calibrate(base, measurement, now) {
-  // The user is asked for a comfortable closed-lips sample, never to change breathing.
-  if (measurement.kind !== 'ready' || !Number.isFinite(measurement.aperture) || measurement.aperture > .115) {
-    return createCalibration();
+  if (!Number.isFinite(now) || now<0 || (base.last!==null && now<=base.last) || base.thresholds) return base;
+  if (measurement.kind==='multiple') return {...createCalibration(), last:now, status:'multiple'};
+
+  // Retain only geometry-validated, near-closed observations from a bounded
+  // window. Missing/briefly blurry frames are not evidence, but needn't erase
+  // an otherwise reliable view. An open observation never establishes a base.
+  let samples = base.samples.filter(sample => now-sample.at<=CALIBRATION_WINDOW_MS);
+  const aperture = measurement.aperture;
+  const status = measurement.kind==='missing' ? 'missing'
+    : measurement.kind!=='ready'||!Number.isFinite(aperture)||aperture<0 ? 'uncertain'
+    : aperture>CLOSED_SAMPLE_MAX ? 'lips_open' : 'collecting';
+  if (status==='collecting') samples=[...samples,{at:now,aperture}].slice(-64);
+
+  const steady=closedCluster(samples);
+  const count=steady.length;
+  const span=count>1 ? steady.at(-1).at-steady[0].at : 0;
+  const next={samples,last:now,count,status,progress:Math.min(.99,span/CALIBRATION_MS,count/CALIBRATION_MIN_SAMPLES),thresholds:null};
+  if (status!=='collecting'||count<CALIBRATION_MIN_SAMPLES||span<CALIBRATION_MS) return next;
+
+  // Don't finalize from old good frames while the newest observation is
+  // questionable. Unstable/bimodal readings cannot dominate a baseline.
+  const center=MEDIAN(steady.map(sample=>sample.aperture));
+  const deviation=MEDIAN(steady.map(sample=>Math.abs(sample.aperture-center)));
+  const recent=steady.filter(sample=>now-sample.at<=2300).length;
+  if (steady.at(-1).at!==now || recent<2 || count/samples.length<.72 || center>MAX_BASELINE || deviation>.011) {
+    return {...next,status:'unstable'};
   }
-  const recent = base.last !== null && now > base.last && now - base.last <= 350;
-  const start = recent ? base.since : now;
-  const values = [...(recent ? base.values : []), measurement.aperture].slice(-35);
-  const duration = now - start;
-  const progress = Math.min(.99, duration / CALIBRATION_MS, values.length / 8);
-  const next = {values, since: start, last: now, progress, thresholds: null};
-  if (duration < CALIBRATION_MS || values.length < 8) return next;
-  const median = MEDIAN(values), deviation = MEDIAN(values.map(value => Math.abs(value - median)));
-  if (deviation > .013 || Math.max(...values) - Math.min(...values) > .047) {
-    return {...createCalibration(), values: [measurement.aperture], since: now, last: now};
-  }
-  const close = Math.min(.13, median + Math.max(.007, deviation * 2 + .003));
-  const slight = Math.min(.15, median + Math.max(.013, deviation * 3 + .005));
+  const close = Math.min(.13, center + Math.max(.007, deviation * 2 + .003));
+  const slight = Math.min(.15, center + Math.max(.013, deviation * 3 + .005));
   const open = slight + .039;
-  return {...next, progress: 1, thresholds: {close, slight, open}};
+  return {...next,samples:[],progress:1,status:'ready',thresholds:{close,slight,open}};
 }
 
 export function classifyAperture(aperture, thresholds, previous = 'uncertain') {

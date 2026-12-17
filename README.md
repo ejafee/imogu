@@ -46,11 +46,14 @@ that download is blocked, the detector shows an error and releases the camera.
 1. Select **Start camera**, then allow camera access. No camera is requested
    before you select Start.
 2. Face the camera in good light, one person in view. Let your lips rest
-   together comfortably during the short calibration. Breathe normally.
+   together comfortably during calibration. Breathe normally. A few blurry or
+   slow frames won’t reset progress. If calibration can’t collect enough clear
+   views in about 14 seconds, it turns the camera off and gives a retry hint.
 3. Part your lips slightly for a moment, then relax them closed. Look for
    **Slightly open**, **Open**, and **Closed**. If you want an audible cue,
    turn **Sound on**. A clearly detected opening held for about 0.4 seconds
-   can produce one quiet beep. Unclear or missing frames don’t count.
+   can produce one quiet beep. Unclear, missing, or slow frames don’t count
+   toward an audible reminder; a recent slow frame may still show a visual result.
 4. Select **Stop camera** any time. Hiding or closing the tab also stops the
    camera. Start again to recalibrate if your lighting or camera angle changes.
 
@@ -74,7 +77,7 @@ without sound.
     npm test
 
 Run the build before the tests. They cover camera geometry and calibration with synthetic
-landmarks; slight and wider openings under the same alert debounce; gaps,
+landmarks, including sparse/noisy samples and timeout cleanup; slight and wider openings under the same alert debounce; gaps,
 uncertain frames, and repeated alerts; and the fact that confirmed closure
 rearms the cue. Cloud Chrome confirmed that the page opens, the sound switch changes state,
 camera Start handles a missing device, and the hosted model download checks

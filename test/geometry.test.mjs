@@ -55,7 +55,7 @@ test('rejects tiny, clipped, tilted, yawed, and implausibly open outlines',()=>{
 function probe(values,times,initial=createCalibration()) {
   return times.reduce((state,t,i)=>calibrate(state,{kind:'ready',aperture:values[i]??values[0]},t),initial);
 }
-test('calibration needs stable consecutive samples and the required duration',()=>{
+test('calibration needs enough stable credible observations and the required span',()=>{
   const n=Math.max(10,Math.ceil(CALIBRATION_MS/150)+1);
   const times=Array.from({length:n},(_,i)=>i*150);
   const first=probe([.013],times.slice(0,5));
@@ -68,13 +68,14 @@ test('calibration needs stable consecutive samples and the required duration',()
   assert(got.thresholds.open>got.thresholds.close);
 });
 
-test('calibration breaks on a missing face, long gap, large opening or erratic pose',()=>{
+test('unavailable evidence adds no calibration samples, and very old samples age out',()=>{
   const first=probe([.013],[0,120,250,500]);
-  assert.equal(calibrate(first,{kind:'missing'},600).progress,0);
-  assert.equal(calibrate(first,{kind:'ready',aperture:.5},600).progress,0);
-  assert.equal(calibrate(first,{kind:'ready',aperture:.013},900).progress,0);
-  const m=Math.max(10,Math.ceil(CALIBRATION_MS/150)+1);
-  const values=Array.from({length:m},(_,i)=>i%2?.065:.01);
-  const noisy=probe(values,Array.from({length:m},(_,i)=>i*150));
-  assert.equal(noisy.thresholds,null);
+  assert.equal(first.thresholds,null);
+  const missing=calibrate(first,{kind:'missing'},600);
+  const open=calibrate(missing,{kind:'ready',aperture:.5},700);
+  assert(open.count<=first.count);
+  assert.equal(open.thresholds,null);
+  const stale=calibrate(open,{kind:'ready',aperture:.013},8500);
+  assert.equal(stale.thresholds,null);
+  assert.equal(stale.count,1);
 });
